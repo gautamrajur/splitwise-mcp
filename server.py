@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-import os
 import json
+import os
+import re
+
 import httpx
 from mcp.server.fastmcp import FastMCP
 
@@ -19,6 +21,13 @@ def _iso_date(date_str: str) -> str:
     # Strip any existing time component and re-attach noon UTC
     day = date_str[:10]  # take YYYY-MM-DD portion
     return f"{day}T12:00:00Z"
+
+
+def _validate_currency_code(currency_code: str) -> str:
+    # Validate the format locally; Splitwise decides which codes it supports.
+    if not isinstance(currency_code, str) or not re.fullmatch(r"[A-Z]{3}", currency_code):
+        raise ValueError("currency_code must be three uppercase letters, e.g. EUR or USD")
+    return currency_code
 
 
 @mcp.tool()
@@ -53,6 +62,7 @@ def create_expense(
     splits: list,
     date: str = None,
     notes: str = None,
+    currency_code: str = "USD",
 ) -> str:
     """
     Create a Splitwise expense in a group with per-user splits.
@@ -62,6 +72,7 @@ def create_expense(
     The paid_by_user_id is the person who paid the full amount.
     date: ISO 8601 format e.g. "2026-04-27T00:00:00Z" (optional)
     notes: extra details shown in the expense notes field (optional)
+    currency_code: three-letter uppercase currency code supported by Splitwise, e.g. EUR (default USD)
 
     Example:
       create_expense("Trader Joe's - Eggs", "8.97", 73654273, 94211279,
@@ -75,7 +86,7 @@ def create_expense(
         "cost": cost,
         "description": description,
         "group_id": group_id,
-        "currency_code": "USD",
+        "currency_code": _validate_currency_code(currency_code),
     }
     if date:
         data["date"] = _iso_date(date)
@@ -99,6 +110,7 @@ def create_expense(
         "id": expense["id"],
         "description": expense["description"],
         "cost": expense["cost"],
+        "currency_code": expense.get("currency_code"),
         "group_id": expense["group_id"],
         "date": expense["date"],
         "notes": expense.get("details", ""),
@@ -115,6 +127,7 @@ def update_expense(
     group_id: int = None,
     paid_by_user_id: int = None,
     splits: list = None,
+    currency_code: str | None = None,
 ) -> str:
     """
     Update an existing Splitwise expense.
@@ -127,6 +140,8 @@ def update_expense(
     group_id: group to move expense to (optional)
     paid_by_user_id: user who paid (required if updating splits)
     splits: list of {"user_id": int, "owed_share": str} (optional)
+    currency_code: three-letter uppercase currency code supported by Splitwise, e.g. EUR
+      (optional; omit to keep the current currency, even when changing the cost)
 
     Example:
       update_expense(12345678, date="2026-04-27T00:00:00Z", notes="Dinner at Niagara")
@@ -136,7 +151,8 @@ def update_expense(
         data["description"] = description
     if cost:
         data["cost"] = cost
-        data["currency_code"] = "USD"
+    if currency_code is not None:
+        data["currency_code"] = _validate_currency_code(currency_code)
     if date:
         data["date"] = _iso_date(date)
     if notes:
@@ -161,6 +177,7 @@ def update_expense(
         "id": expense["id"],
         "description": expense["description"],
         "cost": expense["cost"],
+        "currency_code": expense.get("currency_code"),
         "date": expense["date"],
         "notes": expense.get("details", ""),
     })
